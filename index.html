@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Comparador Exacto - La Anónima vs SAP</title>
+    <!-- Librerías seguras para procesar archivos localmente -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #f4f6f9; color: #333; padding: 20px; margin: 0; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        h1 { color: #1a365d; text-align: center; margin-bottom: 5px; }
+        p.subtitle { text-align: center; color: #718096; margin-bottom: 30px; }
+        .upload-section { display: flex; gap: 20px; margin-bottom: 20px; }
+        .card { flex: 1; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); text-align: center; border: 2px dashed #cbd5e0; }
+        .card h3 { margin-top: 0; color: #2b6cb0; }
+        input[type="file"] { display: none; }
+        .custom-file-upload { display: inline-block; padding: 10px 20px; cursor: pointer; background: #3182ce; color: white; border-radius: 5px; font-weight: bold; margin-top: 10px; }
+        .custom-file-upload:hover { background: #2b6cb0; }
+        .file-name { margin-top: 8px; font-size: 13px; color: #4a5568; font-style: italic; }
+        .btn-action { text-align: center; margin: 30px 0; }
+        .btn-compare { background-color: #38a169; color: white; border: none; padding: 12px 40px; font-size: 18px; font-weight: bold; border-radius: 6px; cursor: pointer; box-shadow: 0 4px 6px rgba(56,161,105,0.2); }
+        .btn-compare:hover { background-color: #2f855a; }
+        .results-section { background: white; padding: 25px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); display: none; }
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+        th, td { padding: 12px 15px; text-align: left; border-bottom: 1px solid #e2e8f0; }
+        th { background-color: #ebf8ff; color: #2c5282; }
+        .badge { padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: bold; }
+        .match { background-color: #c6f6d5; color: #22543d; }
+        .diff { background-color: #feebc8; color: #744210; }
+        .missing { background-color: #fed7d7; color: #742a2a; }
+        #status { text-align: center; font-weight: bold; color: #2b6cb0; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Comparador de Órdenes de Compra</h1>
+    <p class="subtitle">Macheo estricto por N° de Orden (Columna C de SAP) y Talles</p>
+    
+    <div class="upload-section">
+        <!-- Input SAP -->
+        <div class="card">
+            <h3>1. Reporte de SAP (Excel)</h3>
+            <p>Subí tu archivo <code>EXPORT (54).xlsx</code></p>
+            <label class="custom-file-upload">
+                <input type="file" id="sapFile" accept=".xlsx, .xls" onchange="updateFileName('sapFile', 'sapName')">
+                📁 Seleccionar Excel
+            </label>
+            <div id="sapName" class="file-name">Ningún archivo seleccionado</div>
+        </div>
+
+        <!-- Input PDF -->
+        <div class="card">
+            <h3>2. Órdenes de La Anónima (PDF)</h3>
+            <p>Subí tu archivo <code>Glaciar.pdf</code></p>
+            <label class="custom-file-upload">
+                <input type="file" id="pdfFile" accept=".pdf" onchange="updateFileName('pdfFile', 'pdfName')">
+                📄 Seleccionar PDF
+            </label>
+            <div id="pdfName" class="file-name">Ningún archivo seleccionado</div>
+        </div>
+    </div>
+
+    <div class="btn-action">
+        <div id="status"></div>
+        <button class="btn-compare" onclick="procesarArchivos()">⚡ Procesar y Comparar Macheos</button>
+    </div>
+
+    <!-- Resultados -->
+    <div class="results-section" id="resultsSection">
+        <h2>Resultados del Control Cruzado</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>N° Orden Compra (PDF / SAP)</th>
+                    <th>Cod. Art. / Descripción Detectada</th>
+                    <th>Talle</th>
+                    <th>Cant. PDF</th>
+                    <th>Cant. SAP</th>
+                    <th>Estado</th>
+                </tr>
+            </thead>
+            <tbody id="resultsBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.worker.min.js';
+
+    let datosSap = [];
+    let datosPdf = [];
+
+    function updateFileName(inputId, divId) {
+        const input = document.getElementById(inputId);
+        const div = document.getElementById(divId);
+        div.innerText = input.files.length > 0 ? input.files[0].name : "Ningún archivo seleccionado";
+    }
+
+    async function procesarArchivos() {
+        const sapFileInput = document.getElementById('sapFile').files[0];
+        const pdfFileInput = document.getElementById('pdfFile').files[0];
+        const statusDiv = document.getElementById('status');
+
+        if (!sapFileInput || !pdfFileInput) {
+            alert("Por favor, cargá ambos archivos para poder machear.");
+            return;
+        }
+
+        statusDiv.innerText = "⏳ Procesando y vinculando estructuras de datos...";
+        datosSap = [];
+        datosPdf = [];
+
+        try {
+            await leerExcelSAP(sapFileInput);
+            await leerPdfLaAnonima(pdfFileInput);
+            compararYMostrar();
+            statusDiv.innerText = "✅ ¡Macheo e informe generado con éxito!";
+        } catch (error) {
+            console.error(error);
+            statusDiv.innerText = "❌ Ocurrió un error en la lectura.";
+            alert("Error: " + error.message);
+        }
+    }
+
+    function leerExcelSAP(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const data = new Uint8Array(e.target.result);
+                const workbook = XLSX.read(data, {type: 'array'});
+                const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+                const json = XLSX.utils.sheet_to_json(worksheet);
+
+                datosSap = json.map(fila => {
+                    // Forzar lectura estricta de la Columna C (Referencia de cliente) y quitar decimales si los hay
+                    let ocSap = fila['Referencia de cliente'] ? String(fila['Referencia de cliente']).split('.')[0].trim() : '';
+                    let desc = fila['Descripción del material'] ? String(fila['Descripción del material']).toLowerCase() : '';
+                    
+                    // Extraer talle del texto de SAP (ej: T. 34 o t.34 o similar)
+                    let matchTalle = desc.match(/t\.\s*(\d{2})\b/) || desc.match(/\b(\d{2})\b/);
+                    let talleSap = matchTalle ? matchTalle[1] : '';
+
+                    return {
+                        oc: ocSap,
+                        material: fila['Material'] ? String(fila['Material']).trim() : '',
+                        descripcion: desc,
+                        talle: talleSap,
+                        cantidad: parseInt(fila['Cantidad de pedido (Posición)']) || 0
+                    };
+                });
+                resolve();
+            };
+            reader.onerror = reject;
+            reader.readAsArrayBuffer(file);
+        });
+    }
+
+    async function leerPdfLaAnonima(file) {
+        const arrayBuffer = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({data: arrayBuffer}).promise;
+        
+        let textoCompletoPdf = "";
+        for (let i = 1; i <= pdf.numPages; i++) {
+            const page = await pdf.getPage(i);
+            const textContent = await page.getTextContent();
+            // Unimos usando saltos de línea limpios para analizar renglón por renglón
+            const pageText = textContent.items.map(item => item.str.trim()).join("\n");
+            textoCompletoPdf += pageText + "\n";
+        }
+
+        const lineas = textoCompletoPdf.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+        let ocActual = "Desconocida";
+
+        for (let i = 0; i < lineas.length; i++) {
+            let linea = lineas[i];
+            
+            // BUSCADOR MEJORADO DE OC: Si dice "Número:" revisamos las líneas contiguas buscando los 8 dígitos
+            if (linea.toLowerCase().includes("número") || linea.toLowerCase().includes("numero")) {
+                for (let scan = 0; scan <= 3; scan++) {
+                    let checkLinea = lineas[i + scan] || "";
+                    let matchOc = checkLinea.match(/\b\d{8}\b/);
+                    if (matchOc) {
+                        ocActual = matchOc[0];
+                        break;
+                    }
+                }
+            }
+
+            // BUSCADOR DE ARTÍCULOS: Si la línea empieza exactamente con el código de 7 dígitos de La Anónima
+            const matchCodArt = linea.match(/^(\d{7})\b/);
+            if (matchCodArt) {
+                let codigoArt = matchCodArt[1];
+                
+                // Buscamos la descripción en esa línea o la siguiente
+                let textoContexto = (linea + " " + (lineas[i+1] || "") + " " + (lineas[i+2] || "")).toLowerCase();
+                
+                // Buscar talle (ej: T39, T40, N35)
+                let matchTalle = textoContexto.match(/[tn](\d{2})\b/) || textoContexto.match(/\b(3[4-9]|4[0-8])\b/);
+                let talle = matchTalle ? matchTalle[1] : "";
+
+                // Buscar la cantidad asociada en las líneas de abajo correspondientes a la columna Cant.
+                let cantidad = 1;
+                for (let j = 1; j <= 5; j++) {
+                    let nextL = lineas[i + j] || "";
+                    // Si encontramos un número solo aislado que represente la cantidad cargada
+                    if (nextL.match(/^\d+$/)) {
+                        cantidad = parseInt(nextL);
+                        break;
+                    }
+                }
+
+                datosPdf.push({
+                    oc: ocActual,
+                    codigo: codigoArt,
+                    lineaTexto: linea,
+                    talle: talle,
+                    cantidad: cantidad
+                });
+            }
+        }
+    }
+
+    function compararYMostrar() {
+        const tbody = document.getElementById('resultsBody');
+        tbody.innerHTML = '';
+
+        if (datosPdf.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:red; font-weight:bold;">No se pudieron extraer posiciones del PDF. Verifica el formato del archivo.</td></tr>`;
+            document.getElementById('resultsSection').style.display = 'block';
+            return;
+        }
+
+        datosPdf.forEach(itemPdf => {
+            // Buscamos en el array de SAP donde coincida la OC de la columna C y el talle extraído
+            let coincidencia = datosSap.find(itemSap => {
+                return itemSap.oc === itemPdf.oc && itemSap.talle === itemPdf.talle;
+            });
+
+            let tr = document.createElement('tr');
+            let badge = '';
+            let cantSap = coincidencia ? coincidencia.cantidad : 0;
+
+            if (!coincidencia) {
+                badge = '<span class="badge missing">FALTA EN SAP</span>';
+            } else if (itemPdf.cantidad === coincidencia.cantidad) {
+                badge = '<span class="badge match">COINCIDE OK</span>';
+            } else {
+                badge = '<span class="badge diff">ERROR CANTIDAD</span>';
+            }
+
+            tr.innerHTML = `
+                <td><b>${itemPdf.oc}</b></td>
+                <td>Cod: ${itemPdf.codigo} <br><small style="color:#718096">${itemPdf.lineaTexto}</small></td>
+                <td><b>Talle ${itemPdf.talle || 'S/T'}</b></td>
+                <td style="text-align:center; font-weight:bold;">${itemPdf.cantidad}</td>
+                <td style="text-align:center; font-weight:bold; color:${cantSap ? '#2b6cb0' : '#c53030'};">${cantSap}</td>
+                <td>${badge}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+
+        document.getElementById('resultsSection').style.display = 'block';
+    }
+</script>
+
+</body>
+</html>
